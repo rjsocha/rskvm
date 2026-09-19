@@ -4,6 +4,7 @@
 #  rskvm [<options>] [+|-|?]<name>[/<template>][@<host>][:<ram>[:<cpu>]] <...>
 #  rskvm --list [<host>|@]                    list VMs
 #  rskvm --image-list                         list templates
+#  rskvm --image-show [<image>][@<host>]      show a template definition
 #  rskvm -c host:<name> address:<fqdn> user:<user>   configure a host
 #  rskvm -c list                              list configured hosts
 #  rskvm -c show:me                           show the local configuration
@@ -77,6 +78,7 @@
 #    rskvm --list [<host>|@]          list VMs (-l), @ covers every host (-l@)
 #    rskvm --lq [<host>|@]            the same, machine readable (--lq@)
 #    rskvm --image-list               list templates
+#    rskvm --image-show [<image>][@<host>]   template definition for the host arch
 #    rskvm --image-update             refresh the template catalog
 #    rskvm --image-used               templates currently in use
 #    rskvm --image-unused [--purge]   unused templates, --purge removes them
@@ -1850,25 +1852,7 @@ local _params _firmware _firmware_verbose _graphics
       _abort_script "uefi firmware not supported by image"
     fi
   fi
-  _firmware_verbose=""
-  if [[ -z ${_firmware} ]]
-  then
-    _firmware_verbose+="@BIOS "
-  fi
-  if [[ ${_firmware} =~ :@bios: ]]
-  then
-    _firmware_verbose+="@BIOS "
-  elif [[ ${_firmware} =~ :bios: ]]
-  then
-    _firmware_verbose+="BIOS "
-  fi
-  if [[ ${_firmware} =~ :@uefi: ]]
-  then
-    _firmware_verbose+="@UEFI "
-  elif [[ ${_firmware} =~ :uefi: ]]
-  then
-    _firmware_verbose+="UEFI "
-  fi
+  _firmware_verbose="$(_firmware_describe "${_firmware}" "@" "")"
   if [[ ${_opts} =~ :uefi: ]]
   then
     _firmware_verbose+="= UEFI"
@@ -2431,6 +2415,116 @@ local _image _same _aliases _alias _list _default _def_ind
       _printf "\n"
     fi
   done
+}
+
+_firmware_describe() {
+local _firmware="$1" _pre="$2" _post="$3" _out=""
+  if [[ -z ${_firmware} ]] || [[ ${_firmware} =~ :@bios: ]]
+  then
+    _out+="${_pre}BIOS${_post} "
+  elif [[ ${_firmware} =~ :bios: ]]
+  then
+    _out+="BIOS "
+  fi
+  if [[ ${_firmware} =~ :@uefi: ]]
+  then
+    _out+="${_pre}UEFI${_post} "
+  elif [[ ${_firmware} =~ :uefi: ]]
+  then
+    _out+="UEFI "
+  fi
+  echo -n "${_out}"
+}
+
+_vm_show_image() {
+local _spec="${1:-}" _image _host="" _arch _val _key _w=12
+  _image="${_spec%%@*}"
+  if [[ ${_spec} == *@* ]]
+  then
+    _host="${_spec#*@}"
+  fi
+  if [[ -z ${_image} ]]
+  then
+    if ! _image=$(_config_get "config/default-image")
+    then
+      _vm_update_images_quiet
+    fi
+    if ! _image=$(_config_get "config/default-image")
+    then
+      _abort_script "no image selected and no default image set!"
+    fi
+  fi
+  if ! _config_get "image/master/${_image}/image" check && ! _config_get "image/alias/by-name/${_image}/image" check
+  then
+    _vm_update_images_quiet
+  fi
+  if ! _val=$(_config_get "image/master/${_image}/image") && ! _val=$(_config_get "image/alias/by-name/${_image}/image")
+  then
+    _abort_script "unknown image {G}%s" "${_image}"
+  fi
+  _image="${_val}"
+  _arch="${RSKVM_ARCH}"
+  if [[ -n ${_host} ]] && [[ ${_host} != $(_who_am_i) ]]
+  then
+    if [[ ! -d ${CONFIG}/host/${_host} ]]
+    then
+      _abort_script "unknown host {G}%s" "${_host}"
+    fi
+    _arch=$(_config_get "host/${_host}/arch") || _arch="${RSKVM_ARCH}"
+  fi
+  if ! _config_get "image/master/${_image}/hash:${_arch}" check
+  then
+    _abort_script "no {G}%s{N} image for template {Y}%s" "${_arch}" "${_image}"
+  fi
+  _printf "{Y}%${_w}s {G}%s\n" "IMAGE:" "${_image}"
+  _val=$(_config_find_all "image/alias/by-image/${_image}" tree | sort)
+  if [[ -n ${_val} ]]
+  then
+    _printf "{Y}%${_w}s {G}%s\n" "ALIASES:" "${_val//$'\n'/ }"
+  fi
+  for _key in info os variant format
+  do
+    if _val=$(_config_get "image/master/${_image}/${_key}")
+    then
+      _printf "{Y}%${_w}s {G}%s\n" "${_key^^}:" "${_val}"
+    fi
+  done
+  _printf "{Y}%${_w}s {G}%s\n" "ARCH:" "${_arch}"
+  for _key in hash url
+  do
+    if _val=$(_config_get "image/master/${_image}/${_key}:${_arch}")
+    then
+      _printf "{Y}%${_w}s {G}%s\n" "${_key^^}:" "${_val}"
+    fi
+  done
+  _val=$(_config_get "image/master/${_image}/firmware:${_arch}") || _val=""
+  _val="$(_firmware_describe "${_val}" "" "+")"
+  _printf "{Y}%${_w}s {G}%s\n" "FIRMWARE:" "${_val% }"
+  if _val=$(_config_get "image/master/${_image}/graphics:${_arch}")
+  then
+    _printf "{Y}%${_w}s {G}%s\n" "GRAPHICS:" "${_val}"
+  fi
+  if _val=$(_config_get "image/master/${_image}/storage_bus")
+  then
+    _printf "{Y}%${_w}s {G}%s\n" "STORAGE-BUS:" "${_val}"
+  fi
+  for _key in $(_config_find_all "image/master/${_image}" key | sort)
+  do
+    [[ ${_key} == user:* ]] || continue
+    _val=$(_config_get "image/master/${_image}/${_key}") || continue
+    _printf "{Y}%${_w}s {G}%s\n" "USER:" "${_key#user:}:${_val}"
+  done
+  for _key in ram cpu
+  do
+    if _val=$(_config_get "image/master/${_image}/${_key}")
+    then
+      _printf "{Y}%${_w}s {G}%s\n" "${_key^^}:" "${_val}"
+    fi
+  done
+  if _val=$(_config_get "image/master/${_image}/wait_params")
+  then
+    _printf "{Y}%${_w}s {G}%s\n" "WAIT:" "${_val}"
+  fi
 }
 
 _vm_set_default_image() {
@@ -3699,7 +3793,7 @@ _completion() {
     '}' \
     '' \
     '__rskvm_bash() {' \
-    '  local cur words cword _nospace=0;' \
+    '  local cur prev words cword _nospace=0;' \
     '  declare -F _init_completion >/dev/null || return;' \
     '  _init_completion -s -n : || return;' \
     '  COMPREPLY=()' \
@@ -3749,6 +3843,23 @@ _completion() {
     '        ;;' \
     '    esac' \
     '    COMPREPLY=($(compgen -W "${_list}" -- "${cur}"))' \
+    '  elif [[ ${prev} == "--image-show" && ${cur::1} != "-" ]]' \
+    '  then' \
+    '    local _e _list=""' \
+    '    if [[ ${cur} == *@* ]]' \
+    '    then' \
+    '      for _e in $(find ~/.config/rskvm/host/ -maxdepth 1 -mindepth 1 -type d -printf "%f\n" 2>/dev/null)' \
+    '      do' \
+    '        _list+="${cur%%@*}@${_e} "' \
+    '      done' \
+    '    else' \
+    '      for _e in $(find ~/.config/rskvm/image/master/ ~/.config/rskvm/image/alias/by-name/ -maxdepth 1 -mindepth 1 -printf "%f\n" 2>/dev/null)' \
+    '      do' \
+    '        _list+="${_e} "' \
+    '      done' \
+    '      _nospace=1' \
+    '    fi' \
+    '    COMPREPLY=($(compgen -W "${_list}" -- "${cur}"))' \
     '  elif [[ ${cur::1} != "-" ]] && __rskvm_vm_action' \
     '  then' \
     '    local _vmd="" _host _vms=""' \
@@ -3785,7 +3896,7 @@ _completion() {
     '    COMPREPLY=($(compgen -W "me:install me:update me:version me:completion" -- "${cur}"))' \
     '  elif [[ ${cur::2} == "--" ]]' \
     '  then' \
-    '    local _o _opts="--help --usage --list --lq --verbose --explain --force --image-list --image-update --image-used --image-unused --create --wait --delete --query --exists --start --stop --console --view --pull --commit --protect --unprotect --hide --unhide --full --link --nested --boot --no-boot --no-config --uefi --bios --prefer-uefi --update --remote-update"' \
+    '    local _o _opts="--help --usage --list --lq --verbose --explain --force --image-list --image-show --image-update --image-used --image-unused --create --wait --delete --query --exists --start --stop --console --view --pull --commit --protect --unprotect --hide --unhide --full --link --nested --boot --no-boot --no-config --uefi --bios --prefer-uefi --update --remote-update"' \
     '    for _o in ${COMP_WORDS[@]}' \
     '    do' \
     '      if [[ ${_o} == "--image-unused" ]]' \
@@ -3921,6 +4032,11 @@ local _val
     -g)
       shift
       _config_rskvm "$@"
+      exit
+      ;;
+    --image-show)
+      shift
+      _vm_show_image "$@"
       exit
       ;;
     --image-used)
