@@ -3765,13 +3765,28 @@ _self_update() {
       fi
     fi
   fi
-  if curl --connect-timeout "${CURL_TIMEOUT}" -sL -o /usr/bin/rskvm https://github.com/rjsocha/rskvm/releases/latest/download/rskvm
+  local _tmp="/usr/bin/.rskvm.download" _new
+  rm -f -- "${_tmp}"
+  if ! curl --connect-timeout "${CURL_TIMEOUT}" -sfL -o "${_tmp}" https://github.com/rjsocha/rskvm/releases/latest/download/rskvm
   then
-    chmod +x /usr/bin/rskvm
-    exec /usr/bin/rskvm me:install
-  else
+    rm -f -- "${_tmp}"
     _abort_script "Unable to {G}self-update{R}!"
   fi
+  _new="$(sed -n 's/^_RSKVM_VERSION="\([0-9]\{14\}\)"$/\1/p' "${_tmp}" | head -n 1)"
+  if [[ "$(head -n 1 "${_tmp}")" != "#!/bin/bash" ]] || [[ -z ${_new} ]] || ! bash -n "${_tmp}"
+  then
+    rm -f -- "${_tmp}"
+    _abort_script "downloaded {G}rskvm{R} is not valid!"
+  fi
+  if [[ ${_new} -le ${_RSKVM_VERSION:-0} ]]
+  then
+    rm -f -- "${_tmp}"
+    _printf "{G}rskvm{N} is up to date ({Y}%s{N})\n" "${_RSKVM_VERSION}"
+    exit 0
+  fi
+  chmod +x "${_tmp}"
+  mv -f -- "${_tmp}" /usr/bin/rskvm
+  exec /usr/bin/rskvm me:install
 }
 
 _install() {
