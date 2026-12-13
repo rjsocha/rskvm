@@ -65,6 +65,7 @@
 #    --no-boot            leave the VM down after creation
 #    --boot               boot after creation, default, cancels --no-boot
 #    --no-config          skip cloud config injection
+#    --vsock auto|off     vsock device with a CID from libvirt, default auto
 #    --uefi               force UEFI firmware
 #    --bios               force BIOS firmware
 #    --prefer-uefi        UEFI when the template supports it
@@ -1876,6 +1877,10 @@ local _params _firmware _firmware_verbose _graphics
     _params+=( --graphics "${_graphics}" )
   fi
   _params+=( --channel unix,target_type=virtio,name=org.qemu.guest_agent.0 )
+  if [[ ! ${_opts} =~ :novsock: ]]
+  then
+    _params+=( --vsock cid.auto=yes )
+  fi
 
   if [[ ! ${_opts} =~ :noconfig: ]]
   then
@@ -3244,6 +3249,21 @@ local _rest=() _val _remote _action _hash _remote_hash _os _user
       --no-config)
         RSKVM_OPTS+="noconfig:"
         ;;
+      --vsock)
+        case "${2,,}" in
+          auto)
+            RSKVM_OPTS="${RSKVM_OPTS//novsock:/}"
+            ;;
+          off)
+            RSKVM_OPTS="${RSKVM_OPTS//novsock:/}"
+            RSKVM_OPTS+="novsock:"
+            ;;
+          *)
+            _abort_script "{G}--vsock{N} takes {Y}auto{N} or {Y}off"
+            ;;
+        esac
+        shift
+        ;;
       --stop)
         _action="stop"
         ;;
@@ -3414,6 +3434,9 @@ local _rest=() _val _remote _action _hash _remote_hash _os _user
     fi
     if [[ ${RSKVM_OPTS} =~ :noconfig: ]]; then
       _remote="${_remote} --no-config"
+    fi
+    if [[ ${RSKVM_OPTS} =~ :novsock: ]]; then
+      _remote="${_remote} --vsock off"
     fi
     if [[ ${RSKVM_OPTS} =~ :nested: ]]; then
       _remote="${_remote} --nested"
@@ -3896,7 +3919,7 @@ _completion() {
     '    COMPREPLY=($(compgen -W "me:install me:update me:version me:completion" -- "${cur}"))' \
     '  elif [[ ${cur::2} == "--" ]]' \
     '  then' \
-    '    local _o _opts="--help --usage --list --lq --verbose --explain --force --image-list --image-show --image-update --image-used --image-unused --create --wait --delete --query --exists --start --stop --console --view --pull --commit --protect --unprotect --hide --unhide --full --link --nested --boot --no-boot --no-config --uefi --bios --prefer-uefi --update --remote-update"' \
+    '    local _o _opts="--help --usage --list --lq --verbose --explain --force --image-list --image-show --image-update --image-used --image-unused --create --wait --delete --query --exists --start --stop --console --view --pull --commit --protect --unprotect --hide --unhide --full --link --nested --boot --no-boot --no-config --vsock --uefi --bios --prefer-uefi --update --remote-update"' \
     '    for _o in ${COMP_WORDS[@]}' \
     '    do' \
     '      if [[ ${_o} == "--image-unused" ]]' \
