@@ -159,6 +159,7 @@ export ZT_API="https://my.zerotier.com/api/v1"
 export IS_REMOTE=0
 export COLOR="${COLOR:-yes}"
 export PLOTKA_DEFAULT="10.53.53.53"
+_RSKVM_SIGNER="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILfWnf2l8r4MBD1t4Rnk3fF9BGDtA+LubieHdJSa5e6n"
 PLOTKA_SERVER=""
 # VM domain (bare zone, without a leading dot). Default ".vm"; the dot is added
 # by _fqdn() only when the domain is non-empty. Overridable via `domain:<zone>`.
@@ -3765,13 +3766,21 @@ _self_update() {
       fi
     fi
   fi
-  local _tmp="/usr/bin/.rskvm.download" _new
-  rm -f -- "${_tmp}"
-  if ! curl --connect-timeout "${CURL_TIMEOUT}" -sfL -o "${_tmp}" https://github.com/rjsocha/rskvm/releases/latest/download/rskvm
+  local _tmp="/usr/bin/.rskvm.download" _url="https://github.com/rjsocha/rskvm/releases/latest/download" _new
+  command -v ssh-keygen &>/dev/null || _abort_script "{G}ssh-keygen{R} is required to verify the update"
+  rm -f -- "${_tmp}" "${_tmp}.sig" "${_tmp}.signers"
+  if ! curl --connect-timeout "${CURL_TIMEOUT}" -sfL -o "${_tmp}" "${_url}/rskvm" || ! curl --connect-timeout "${CURL_TIMEOUT}" -sfL -o "${_tmp}.sig" "${_url}/rskvm.sig"
   then
-    rm -f -- "${_tmp}"
+    rm -f -- "${_tmp}" "${_tmp}.sig"
     _abort_script "Unable to {G}self-update{R}!"
   fi
+  printf 'rskvm %s\n' "${_RSKVM_SIGNER}" > "${_tmp}.signers"
+  if ! ssh-keygen -Y verify -f "${_tmp}.signers" -I rskvm -n rskvm -s "${_tmp}.sig" < "${_tmp}" &>/dev/null
+  then
+    rm -f -- "${_tmp}" "${_tmp}.sig" "${_tmp}.signers"
+    _abort_script "downloaded {G}rskvm{R} has no valid signature!"
+  fi
+  rm -f -- "${_tmp}.sig" "${_tmp}.signers"
   _new="$(sed -n 's/^_RSKVM_VERSION="\([0-9]\{14\}\)"$/\1/p' "${_tmp}" | head -n 1)"
   if [[ "$(head -n 1 "${_tmp}")" != "#!/bin/bash" ]] || [[ -z ${_new} ]] || ! bash -n "${_tmp}"
   then
